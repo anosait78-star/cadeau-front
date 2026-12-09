@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CapabilitiesContext,
@@ -38,7 +39,9 @@ function renderPage(
 ) {
   return render(
     <I18nProvider>
-      <ToastProvider>{caps(features, permissions, <VendorWarehousesPage />)}</ToastProvider>
+      <MemoryRouter>
+        <ToastProvider>{caps(features, permissions, <VendorWarehousesPage />)}</ToastProvider>
+      </MemoryRouter>
     </I18nProvider>,
   );
 }
@@ -110,6 +113,43 @@ describe("VendorWarehousesPage", () => {
     expect(screen.getByText("You do not have access to inventory.")).toBeInTheDocument();
   });
 
+  it("names its first tab Vendors (the page title shares the same label)", async () => {
+    renderPage(["inventory", "messaging"], ["inventory.read", "messaging.read"]);
+    await screen.findByText("Depot");
+    expect(screen.getByRole("tab", { name: "Vendors" })).toBeInTheDocument();
+  });
+
+  it("opens the vendor's data when you tap anywhere on their card", async () => {
+    fetchMock.mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/products/by-warehouse/w-depot")) {
+        return Promise.resolve(
+          json(200, {
+            data: [
+              {
+                id: "p1",
+                name: "Clay Mug",
+                imageUrl: null,
+                wholesaleCostMinor: 9000,
+                sellingPriceMinor: 15000,
+                availableQuantity: 4,
+              },
+            ],
+          }),
+        );
+      }
+      if (url.includes("/warehouses")) return Promise.resolve(json(200, WAREHOUSES));
+      return Promise.resolve(json(404, { error: { code: "NOT_FOUND", statusCode: 404 } }));
+    });
+    renderPage(["inventory", "products"], ["inventory.read", "products.read"]);
+    // Tap the card itself — its code line, not the name.
+    const card = await screen.findByRole("button", { name: /Depot/ });
+    await userEvent.click(card);
+    // The panel opens on the vendor's own tab: their products, behind a toggle.
+    await userEvent.click(await screen.findByText("Products (1)"));
+    expect(screen.getByText("Clay Mug")).toBeInTheDocument();
+  });
+
   it("lists warehouses alphabetically by name", async () => {
     renderPage();
     await screen.findByText("Depot");
@@ -160,9 +200,10 @@ describe("VendorWarehousesPage", () => {
   it("archives a warehouse", async () => {
     renderPage();
     await screen.findByText("Depot");
-    // Sorted: Main is last.
-    const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
-    await userEvent.click(archiveButtons[4] as HTMLElement);
+    // The warehouse admin now lives behind the vendor's panel.
+    await userEvent.click(screen.getByRole("button", { name: /Main/ }));
+    await userEvent.click(await screen.findByText("Warehouse settings"));
+    await userEvent.click(await screen.findByText("Archive"));
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(
